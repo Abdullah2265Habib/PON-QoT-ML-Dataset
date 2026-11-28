@@ -32,12 +32,12 @@ class SimConfig:
     connector_loss_db: float = 1.0
     rx_sensitivity_dbm: float = -28.0   # OLT APD sensitivity @ BER 1e-10 (class B+)
     faulty_onus: int = 0                # ONUs with an injected fibre fault
-    fault_extra_db: float = 8.0         # extra attenuation on faulty ONUs (bend / dirty connector)
+    fault_extra_db: float = 12.0        # extra attenuation on faulty ONUs (bend / dirty connector)
 
     # --- QoS policy for the class-aware DBA --------------------------------
     # Minimum guaranteed share per class (anti-starvation); the rest is strict priority.
     class_shares: dict = field(default_factory=lambda: {
-        "gaming": 0.10, "video": 0.10, "web": 0.05, "iot": 0.05})
+        "gaming": 0.10, "video": 0.10, "web": 0.05, "iot": 0.10})
     sla_p95_ms: dict = field(default_factory=lambda: {
         "gaming": 10.0, "video": 50.0, "web": 100.0, "iot": 200.0})
     sla_max_loss: float = 0.01
