@@ -16,11 +16,12 @@ class SimConfig:
     n_onus: int = 32                 # ONUs behind one 1:32 splitter
     upstream_gbps: float = 1.24416   # GPON upstream line rate
     cycle_ms: float = 1.0            # DBA cycle (report -> grant -> transmit)
-    duration_s: float = 2.0          # simulated time
-    target_load: float = 0.95        # offered load / usable upstream capacity
+    duration_s: float = 5.0          # simulated time
+    target_load: float = 1.0         # offered load / usable upstream capacity
     overhead_frac: float = 0.05      # guard times, preambles, PLOu, DBRu
     onu_buffer_kb: float = 512.0     # upstream buffer per ONU
-    warmup_ms: float = 100.0         # observation window before a flow is classified
+    warmup_ms: float = 500.0         # first classification after this; then re-classified
+                                     # every warmup_ms on the growing observation window
 
     # --- Optical layer (link budget) --------------------------------------
     fiber_min_km: float = 1.0
@@ -34,8 +35,9 @@ class SimConfig:
     fault_extra_db: float = 8.0         # extra attenuation on faulty ONUs (bend / dirty connector)
 
     # --- QoS policy for the class-aware DBA --------------------------------
+    # Minimum guaranteed share per class (anti-starvation); the rest is strict priority.
     class_shares: dict = field(default_factory=lambda: {
-        "gaming": 0.20, "video": 0.40, "web": 0.25, "iot": 0.15})
+        "gaming": 0.10, "video": 0.10, "web": 0.05, "iot": 0.05})
     sla_p95_ms: dict = field(default_factory=lambda: {
         "gaming": 10.0, "video": 50.0, "web": 100.0, "iot": 200.0})
     sla_max_loss: float = 0.01

@@ -9,10 +9,10 @@ from .config import CLASSES, SimConfig
 # Two-state Markov rate modulation per class: (high level, low level, P(high), mean dwell ms).
 # Levels satisfy p*hi + (1-p)*lo = 1, so the long-run mean rate equals the flow's rate.
 BURST = {
-    "gaming": (1.25, 0.75, 0.50, 20.0),   # steady, small jitter
-    "video":  (1.60, 0.40, 0.50, 60.0),   # GOP / segment bursts
-    "web":    (3.00, 0.50, 0.20, 40.0),   # page loads: rare, large bursts
-    "iot":    (1.00, 1.00, 0.50, 100.0),  # periodic telemetry
+    "gaming": (1.20, 0.80, 0.50, 20.0),    # steady, small jitter
+    "video":  (1.50, 0.50, 0.50, 300.0),   # adaptive-bitrate segment bursts
+    "web":    (4.00, 0.25, 0.20, 150.0),   # page loads: rare, large bursts
+    "iot":    (1.00, 1.00, 0.50, 100.0),   # periodic telemetry
 }
 
 
@@ -54,14 +54,15 @@ def generate_arrivals(cfg: SimConfig, flows: pd.DataFrame, rng: np.random.Genera
 
 
 def measure_features(cfg: SimConfig, flows: pd.DataFrame, arr_bytes: np.ndarray,
-                     arr_pkts: np.ndarray, rng: np.random.Generator) -> pd.DataFrame:
-    """What the OLT observes for each flow during the warm-up window.
+                     arr_pkts: np.ndarray, rng: np.random.Generator,
+                     window_cycles: int | None = None) -> pd.DataFrame:
+    """What the OLT observes for each flow over the first `window_cycles` cycles.
 
     Packet rate and bit rate are counted from the generated traffic, so burstiness and
     a short window make them noisy. Mean packet size is estimated from the observed
     packets (per-packet size spread of 15%).
     """
-    W = cfg.warmup_cycles
+    W = window_cycles or cfg.warmup_cycles
     win_s = W * cfg.cycle_s
     n_pk = arr_pkts[:, :W].sum(axis=1)
     pps_meas = n_pk / win_s

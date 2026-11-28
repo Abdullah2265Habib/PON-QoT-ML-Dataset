@@ -35,11 +35,11 @@ def ipact_limited(backlog, onu, n_onus, capacity, **_):
 
 
 def qos_priority(backlog, cls, capacity, shares, **_):
-    """Class-aware DBA: guaranteed share per class, leftover in strict priority order.
+    """Class-aware DBA: small guaranteed minimum per class, then strict priority.
 
-    Pass 1 gives each class min(demand, share x capacity). Pass 2 hands the leftover
-    to gaming, then video, web and IoT. Classes come from the ML classifier
-    (ML-QoS) or from the true labels (Oracle-QoS).
+    Pass 1 gives each class min(demand, share x capacity) so no class starves.
+    Pass 2 hands the rest out by latency deadline: gaming, then video, web and IoT.
+    Classes come from the ML classifier (ML-QoS) or from the true labels (Oracle-QoS).
     """
     k = len(CLASSES)
     demand = np.bincount(cls, backlog, k)
