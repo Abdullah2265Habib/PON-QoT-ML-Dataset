@@ -20,11 +20,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from pon_sim import CLASSES, SCHEMES, SimConfig, classifier_report, run_all
+from pon_sim import CLASSES, ML_MODELS, SCHEMES, SimConfig, all_classifier_reports, classifier_report, run_all
 from pon_sim.config import CLASS_COLORS
 
 OUT = Path(__file__).resolve().parent / "output"
-SCHEME_COLORS = dict(zip(SCHEMES, ["#9E9E9E", "#F58518", "#4C78A8", "#54A24B"]))
+SCHEME_COLORS = dict(zip(SCHEMES, ["#9E9E9E", "#F58518", "#4C78A8", "#B279A2", "#E45756", "#54A24B"]))
 
 
 def save_fig(fig, name):
@@ -61,14 +61,14 @@ def plot_main(scn, res, cfg):
     save_fig(fig, "gaming_delay_cdf.png")
 
     # 3) Throughput by class over time for each scheme
-    fig, axes = plt.subplots(2, 2, figsize=(10, 6), sharex=True, sharey=True)
+    fig, axes = plt.subplots(2, 3, figsize=(13, 6), sharex=True, sharey=True)
     t_ms = np.arange(cfg.n_cycles) * cfg.cycle_ms
     k = max(1, int(20 / cfg.cycle_ms))                # 20 ms smoothing
     for ax, s in zip(axes.ravel(), SCHEMES):
         mbps = res[s].served_by_class * 8 / cfg.cycle_s / 1e6
         sm = pd.DataFrame(mbps).rolling(k, min_periods=1).mean().to_numpy()
         ax.stackplot(t_ms, sm.T, colors=[CLASS_COLORS[c] for c in CLASSES], labels=CLASSES)
-        ax.set_title(s, fontsize=10)
+        ax.set_title(s, fontsize=9)
     axes[0, 0].legend(frameon=False, fontsize=8, loc="lower left")
     for ax in axes[1]:
         ax.set_xlabel("time (ms)")
@@ -76,20 +76,27 @@ def plot_main(scn, res, cfg):
         ax.set_ylabel("Upstream Mbps")
     save_fig(fig, "throughput_by_class.png")
 
-    # 4) Online classifier
-    acc, cm = classifier_report(scn)
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 4))
-    im = a1.imshow(cm.to_numpy(), cmap="Blues")
-    a1.set_xticks(range(len(CLASSES)), CLASSES); a1.set_yticks(range(len(CLASSES)), CLASSES)
-    a1.set_xlabel("predicted"); a1.set_ylabel("true")
-    for i in range(len(CLASSES)):
-        for j in range(len(CLASSES)):
-            a1.text(j, i, cm.iat[i, j], ha="center", va="center", fontsize=9)
-    a1.set_title(f"OLT online classification (final acc {acc:.2f})")
-    a2.plot(scn.acc_history["time_ms"], scn.acc_history["accuracy"], marker="o")
-    a2.axhline(0.8112, ls="--", c="grey", lw=0.8, label="offline test accuracy (paper)")
-    a2.set_xlabel("observation time (ms)"); a2.set_ylabel("accuracy"); a2.legend(frameon=False)
-    a2.set_title("Accuracy improves as the OLT observes longer")
+    # 4) Online classifiers (Random Forest, KNN, SVM)
+    ml_sum, cms, _ = all_classifier_reports(scn)
+    fig, axes = plt.subplots(1, 4, figsize=(16, 3.8))
+    for ax, m in zip(axes[:3], ML_MODELS):
+        cm_m = cms[m]
+        acc_m = float(ml_sum.set_index("Model").at[m, "Online Accuracy"])
+        ax.imshow(cm_m.to_numpy(), cmap="Blues")
+        ax.set_xticks(range(len(CLASSES)), CLASSES, rotation=20, fontsize=8)
+        ax.set_yticks(range(len(CLASSES)), CLASSES, fontsize=8)
+        ax.set_xlabel("predicted"); ax.set_ylabel("true")
+        for i in range(len(CLASSES)):
+            for j in range(len(CLASSES)):
+                ax.text(j, i, cm_m.iat[i, j], ha="center", va="center", fontsize=8)
+        ax.set_title(f"{m} (acc {acc_m:.2f})", fontsize=9)
+    for m in ML_MODELS:
+        ah = scn.acc_histories[m]
+        axes[3].plot(ah["time_ms"], ah["accuracy"], marker="o", ms=3, label=m)
+    axes[3].axhline(0.8112, ls="--", c="grey", lw=0.8, label="offline RF (0.81)")
+    axes[3].set_xlabel("observation time (ms)"); axes[3].set_ylabel("accuracy")
+    axes[3].set_ylim(0, 1); axes[3].legend(frameon=False, fontsize=7)
+    axes[3].set_title("Online accuracy over time", fontsize=9)
     save_fig(fig, "online_classifier.png")
 
     # 5) Optical plant

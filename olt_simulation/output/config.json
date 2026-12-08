@@ -14,7 +14,7 @@
   "splitter_excess_db": 1.5,
   "connector_loss_db": 1.0,
   "rx_sensitivity_dbm": -28.0,
-  "faulty_onus": 3,
+  "faulty_onus": 0,
   "fault_extra_db": 12.0,
   "class_shares": {
     "gaming": 0.1,

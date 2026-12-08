@@ -5,17 +5,30 @@ Run from this folder:
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from pon_sim import CLASSES, SCHEMES, SimConfig, classifier_report, run_all
+from pon_sim import (
+    CLASSES,
+    ML_MODELS,
+    ML_SCHEME_MAP,
+    SCHEMES,
+    SimConfig,
+    all_classifier_reports,
+    classifier_report,
+    run_all,
+)
+from pon_sim.classifier import FEATURES, load_and_train
 from pon_sim.config import CLASS_COLORS
 
 st.set_page_config(page_title="PON ML-DBA Simulator", page_icon="🔆", layout="wide")
 
-SCHEME_COLORS = dict(zip(SCHEMES, ["#9E9E9E", "#F58518", "#4C78A8", "#54A24B"]))
+SCHEME_COLORS = dict(zip(SCHEMES, ["#9E9E9E", "#F58518", "#4C78A8", "#B279A2", "#E45756", "#54A24B"]))
+MODEL_COLORS = {"Random Forest": "#4C78A8", "KNN": "#B279A2", "SVM": "#E45756"}
 STATUS_COLORS = {"OK": "#54A24B", "Low margin": "#EECA3B", "Degraded": "#F58518", "LOS": "#E45756"}
 
 
@@ -67,9 +80,10 @@ if warm >= duration * 1000:
     st.error("The observation window must be shorter than the simulated time.")
     st.stop()
 
-with st.spinner(f"Simulating {cfg.n_cycles:,} DBA cycles × 4 schemes…"):
+with st.spinner(f"Simulating {cfg.n_cycles:,} DBA cycles × {len(SCHEMES)} schemes (RF, KNN, SVM + baselines)…"):
     scn, res = simulate(cfg.to_dict())
 acc, cm = classifier_report(scn)
+ml_sum_df, ml_cms, ml_per_cls_df = all_classifier_reports(scn)
 
 # ----------------------------------------------------------------------------
 # Header
@@ -86,7 +100,7 @@ k[3].metric("OLT classifier accuracy", f"{acc:.1%}", f"{acc - 0.8112:+.1%} vs of
 k[4].metric("ONUs in LOS", int((scn.plant["status"] == "LOS").sum()))
 
 tabs = st.tabs(["🌐 Network", "▶ Live animation", "📊 Results", "🤖 ML classifier",
-                "📈 Load sweep", "ℹ️ How it works"])
+                "📈 Load sweep", "ℹ️ How it works", "🖼️ Study figures"])
 
 
 # ----------------------------------------------------------------------------
@@ -328,36 +342,120 @@ with tabs[2]:
 # Tab 4: ML classifier
 # ----------------------------------------------------------------------------
 with tabs[3]:
+    st.subheader("Online confusion matrices (Random Forest, KNN, SVM)")
+    cm_cols = st.columns(len(ML_MODELS))
+    acc_map = ml_sum_df.set_index("Model")["Online Accuracy"].to_dict()
+    for col, m in zip(cm_cols, ML_MODELS):
+        with col:
+            cm_m = ml_cms[m]
+            f = go.Figure(go.Heatmap(z=cm_m.to_numpy(), x=CLASSES, y=CLASSES, colorscale="Blues",
+                                     text=cm_m.to_numpy(), texttemplate="%{text}", showscale=False))
+            f.update_layout(height=320, title=f"{m} (acc {acc_map[m]:.1%})",
+                            xaxis_title="predicted", yaxis_title="true",
+                            yaxis_autorange="reversed", margin=dict(l=10, r=10, t=40, b=10))
+            st.plotly_chart(f, width="stretch")
+
     c1, c2 = st.columns(2)
     with c1:
-        st.subheader("Online confusion matrix (final)")
-        f = go.Figure(go.Heatmap(z=cm.to_numpy(), x=CLASSES, y=CLASSES, colorscale="Blues",
-                                 text=cm.to_numpy(), texttemplate="%{text}", showscale=False))
-        f.update_layout(height=380, xaxis_title="predicted", yaxis_title="true",
-                        yaxis_autorange="reversed", margin=dict(t=10))
+        st.subheader("Accuracy vs observation time (all 3 models)")
+        f = go.Figure()
+        for m in ML_MODELS:
+            ah = scn.acc_histories[m]
+            f.add_trace(go.Scatter(x=ah["time_ms"], y=ah["accuracy"], mode="lines+markers",
+                                   name=m, line=dict(color=MODEL_COLORS[m])))
+        f.add_hline(0.8112, line_dash="dash", annotation_text="offline RF test accuracy (0.811)")
+        f.update_layout(height=360, xaxis_title="time observed (ms)", yaxis_title="accuracy",
+                        yaxis_range=[0, 1], margin=dict(t=10), legend=dict(orientation="h", y=-0.2))
         st.plotly_chart(f, width="stretch")
     with c2:
-        st.subheader("Accuracy vs observation time")
-        f = go.Figure(go.Scatter(x=scn.acc_history["time_ms"], y=scn.acc_history["accuracy"],
-                                 mode="lines+markers", name="online (OLT)"))
-        f.add_hline(0.8112, line_dash="dash", annotation_text="offline test accuracy (paper)")
-        f.update_layout(height=380, xaxis_title="time observed (ms)", yaxis_title="accuracy",
-                        yaxis_range=[0, 1], margin=dict(t=10))
-        st.plotly_chart(f, width="stretch")
+        st.subheader("Live ML benchmark & DBA impact")
+        comp_df = ml_sum_df.copy()
+        comp_df["Gaming SLA Met (%)"] = [
+            res[f"ML-QoS ({m})"].per_class.set_index("class").at["gaming", "sla_ok_pct"]
+            for m in comp_df["Model"]
+        ]
+        comp_df["Overall SLA Met (%)"] = [
+            res[f"ML-QoS ({m})"].summary["sla_ok_pct"] for m in comp_df["Model"]
+        ]
+        st.dataframe(
+            comp_df.style.format({
+                "Online Accuracy": "{:.1%}",
+                "Online Weighted F1": "{:.3f}",
+                "Offline Test Accuracy": "{:.1%}",
+                "Offline Weighted F1": "{:.3f}",
+                "Live Inference (ms/sample)": "{:.4f}",
+                "Model Size (KB)": "{:.1f}",
+                "Gaming SLA Met (%)": "{:.1f}%",
+                "Overall SLA Met (%)": "{:.1f}%",
+            }),
+            width="stretch", hide_index=True,
+        )
+        st.caption(
+            "All 3 classifiers from the notebooks are trained on the 70% split and tested live on "
+            "unseen 30% flows. Random Forest delivers the fastest inference latency for 1 ms DBA cycles."
+        )
+
+    with st.expander("Per-class Precision, Recall & F1-Score on live OLT traffic (RF, KNN, SVM)"):
+        st.dataframe(
+            ml_per_cls_df.style.format({"Precision": "{:.3f}", "Recall": "{:.3f}", "F1-Score": "{:.3f}"}),
+            width="stretch", hide_index=True,
+        )
+
     st.markdown(
-        "The OLT runs the paper's **Random Forest** (120 trees, depth 6, trained on the 70% split). "
-        "It does not get the dataset's clean feature values: it measures packet size, packet "
+        "The OLT runs the paper's **Random Forest** (120 trees, depth 6), **KNN** (`k=7`, StandardScaler), "
+        "and **SVM** (RBF kernel, `C=0.3`, StandardScaler) — all trained on the 70% split. "
+        "They do not receive the dataset's clean feature values: the OLT measures packet size, packet "
         "rate and bit rate from the bursty traffic it actually receives. So accuracy starts "
         "lower and climbs as the window grows. Flows are re-classified every "
-        f"{cfg.warmup_ms:.0f} ms; until the first decision they ride the best-effort queue.")
-    ml = res["ML-QoS DBA"].per_flow
+        f"{cfg.warmup_ms:.0f} ms; until the first decision they ride the best-effort (`web`) queue.")
+
+    rf_model, _ = load_and_train()
+    c1, c2 = st.columns([1, 2])
+    with c1:
+        st.subheader("Random Forest feature importance")
+        fi = pd.Series(rf_model.feature_importances_, index=FEATURES).sort_values()
+        ffig = go.Figure(go.Bar(x=fi.values, y=fi.index, orientation="h",
+                                marker_color="#4C78A8",
+                                text=[f"{v:.3f}" for v in fi.values], textposition="auto"))
+        ffig.update_layout(height=260, margin=dict(l=0, r=10, t=10, b=0),
+                           xaxis_title="Gini importance", xaxis_range=[0, max(fi.values) * 1.2])
+        st.plotly_chart(ffig, width="stretch")
+    with c2:
+        st.subheader("How ML is happening inside the OLT")
+        st.markdown(f"""
+1. **Offline training (zero leakage):** `load_and_train_all()` fits **Random Forest**, **KNN**, and **SVM** on the **70% stratified training split** (`35,000` flows). All simulated flows are drawn strictly from the **30% unseen test split** (`15,000` flows).
+2. **Live feature measurement:** At each checkpoint (`{cfg.warmup_ms:.0f} ms`, `{2*cfg.warmup_ms:.0f} ms`, …), `measure_features()` estimates each flow's `packet_size_bytes` (with 15% per-packet spread), `packets_per_sec`, and `traffic_rate_mbps` from the bursty arrivals observed so far.
+3. **Growing-window inference:** Each classifier runs `model.predict()` on those noisy measured features. Before the first checkpoint (`t < {cfg.warmup_ms:.0f} ms`), flows default to the best-effort (`web`) T-CONT.
+4. **DBA actuation:** Every `1 ms` cycle, **ML-QoS (Random Forest)**, **ML-QoS (KNN)**, and **ML-QoS (SVM)** each use their respective predicted classes to grant bandwidth with strict priority (`gaming > video > web > iot`) after small per-class minimums.
+""")
+
+    ml_scheme_sel = st.selectbox("Inspect per-flow classification impact for scheme", list(ML_SCHEME_MAP.keys()), index=0)
+    ml = res[ml_scheme_sel].per_flow
     wrong = ml[ml["class"] != ml["pred"]]
     right = ml[ml["class"] == ml["pred"]]
     m = st.columns(3)
     m[0].metric("Misclassified flows", f"{len(wrong)} / {len(ml)}")
     m[1].metric("SLA met — correctly classified", f"{right['sla_ok'].mean():.0%}" if len(right) else "–")
     m[2].metric("SLA met — misclassified", f"{wrong['sla_ok'].mean():.0%}" if len(wrong) else "–")
-    with st.expander("Misclassified flows under ML-QoS"):
+
+    with st.expander("Live OLT measured features vs. true dataset features (all 3 models)"):
+        comp = pd.DataFrame({
+            "flow": scn.flows["flow"],
+            "onu": scn.flows["onu"],
+            "true_class": scn.flows["traffic_type"],
+            "pred_RF": scn.flows["pred_type_Random Forest"],
+            "pred_KNN": scn.flows["pred_type_KNN"],
+            "pred_SVM": scn.flows["pred_type_SVM"],
+            "true_pkt_bytes": scn.flows["packet_size_bytes"].round(1),
+            "meas_pkt_bytes": scn.measured["packet_size_bytes"].round(1),
+            "true_pps": scn.flows["packets_per_sec"].round(1),
+            "meas_pps": scn.measured["packets_per_sec"].round(1),
+            "true_mbps": scn.flows["traffic_rate_mbps"].round(3),
+            "meas_mbps": scn.measured["traffic_rate_mbps"].round(3),
+        })
+        st.dataframe(comp.head(30), width="stretch", hide_index=True)
+
+    with st.expander(f"Misclassified flows under {ml_scheme_sel}"):
         st.dataframe(wrong[["flow", "onu", "class", "pred", "rate_mbps", "p95_delay_ms", "loss", "sla_ok"]]
                      .round(3), width="stretch", hide_index=True)
 
@@ -391,34 +489,106 @@ with tabs[4]:
 # ----------------------------------------------------------------------------
 with tabs[5]:
     st.markdown(f"""
-### Simulation pipeline
-1. **Optical layer.** Each ONU gets a random fibre length ({cfg.fiber_min_km:g} to {cfg.fiber_max_km:g} km). Received power =
-   launch power − fibre, splitter and connector losses (− injected fault). Q-factor → BER → per-packet
-   error rate (no FEC). ONUs with margin < −4 dB are in **LOS** and cannot transmit.
-2. **Traffic.** Flows are drawn from the dataset's *test split* until the offered load reaches the target.
-   Each flow keeps its packet size, packet rate and bit rate, and gets class-specific ON/OFF burstiness
-   (video segments, web page loads, steady gaming, periodic IoT).
-3. **ML at the OLT.** The Random Forest from the paper classifies each flow from measured features, first
-   after {cfg.warmup_ms:.0f} ms and then again every {cfg.warmup_ms:.0f} ms.
-4. **DBA, every {cfg.cycle_ms:g} ms cycle.** ONUs report per-class (per-T-CONT) backlog and the OLT grants
-   upstream bytes ({cfg.usable_mbps:.0f} Mbps usable after {cfg.overhead_frac:.0%} overhead):
-   - **Static TDMA:** equal fixed slot per ONU; unused slots are wasted.
-   - **IPACT (class-blind):** limited service plus excess redistribution, so no idle capacity, but no QoS.
-   - **ML-QoS:** minimum guarantee per class, then strict priority gaming > video > web > IoT,
-     using the **predicted** class.
-   - **Oracle-QoS:** the same policy with the **true** class, an upper bound on what ML can achieve.
-5. **Metrics.** Per-byte queueing + propagation delay (FIFO per flow), jitter, loss (buffer overflow +
-   bit errors), and SLA: p95 delay ≤ {", ".join(f"{c} {v:g} ms" for c, v in cfg.sla_p95_ms.items())}
-   and loss ≤ {cfg.sla_max_loss:.0%}.
+### How the Simulation Works (End-to-End Pipeline)
 
-### Reading the results
-* Below saturation, any work-conserving DBA (IPACT, ML-QoS, Oracle) meets almost every SLA. Static
-  TDMA fails because bursty ONUs cannot borrow idle slots.
-* Near and above full load, the class-aware schemes protect latency-critical gaming and video traffic.
-  The gap between **ML-QoS** and **Oracle-QoS** is the price of classification errors.
+1. **Optical layer (`pon_sim/optical.py`):**
+   - Each ONU is assigned a random fibre length ({cfg.fiber_min_km:g} to {cfg.fiber_max_km:g} km).
+   - Received power at the OLT is computed from the link budget: `{cfg.tx_power_dbm} dBm` launch − `{cfg.fiber_loss_db_per_km} dB/km` fibre loss − `{10*np.log10(cfg.n_onus)+cfg.splitter_excess_db:.1f} dB` splitter loss − `{cfg.connector_loss_db} dB` connector loss (− injected fault attenuation).
+   - Optical margin determines Q-factor → Bit Error Rate (BER) → per-packet error rate (PER, without FEC). ONUs with margin `< −4 dB` enter **LOS** and cannot transmit.
 
-### Assumptions and limits
-Fluid, cycle-level model (not packet-by-packet); one OLT, one splitter; upstream only; no FEC; no
-TCP feedback. The traffic is synthetic, as is the dataset. This is a teaching and demo model, not a
-validated GPON implementation.
+2. **Traffic & burstiness model (`pon_sim/traffic.py`):**
+   - Flows are sampled from the dataset's **30% test split** until total offered load reaches `{cfg.target_load:.2f} × {cfg.usable_mbps:.0f} Mbps`.
+   - Each flow's arrivals are modulated by a **two-state Markov ON/OFF process** per class (steady gaming, adaptive video segments, heavy-burst web page loads, periodic IoT) and drawn via Poisson packet counts per `{cfg.cycle_ms:g} ms` cycle.
+
+3. **Machine learning inside the OLT (`pon_sim/classifier.py` & `pon_sim/simulator.py`):**
+   - A **Random Forest** (120 trees, `max_depth=6`, `min_samples_split=20`, `min_samples_leaf=10`) is trained on the **70% stratified training split** (`35,000` flows) using `packet_size_bytes`, `packets_per_sec`, and `traffic_rate_mbps`.
+   - The OLT **never** sees ground-truth labels. Instead, it measures packet size, packet rate, and bit rate from the bursty upstream traffic it actually receives, classifying each flow at `{cfg.warmup_ms:.0f} ms` and re-classifying every `{cfg.warmup_ms:.0f} ms` as the observation window grows.
+   - Until the first classification completes, flows are treated as best-effort (`web`).
+
+4. **1 ms DBA cycle loop (`pon_sim/dba.py` & `pon_sim/simulator.py`):**
+   In every `{cfg.cycle_ms:g} ms` cycle ({cfg.n_cycles:,} cycles total), the simulator executes 4 steps:
+   1. **Report:** Each non-LOS ONU reports its per-flow (per-T-CONT) buffer backlog to the OLT.
+   2. **Grant (DBA):** The OLT allocates up to `{cfg.usable_mbps:.0f} Mbps` (`{cfg.overhead_frac:.0%}` overhead deducted from `1.244 Gbps` GPON upstream) using one of four schemes:
+      - **Static TDMA:** Equal fixed timeslot per ONU; unused slots are wasted.
+      - **IPACT (class-blind):** Limited service with excess redistribution; full utilisation, no QoS priority.
+      - **ML-QoS DBA:** Small guaranteed minimum share per class, then strict priority `gaming > video > web > iot` using the **ML-predicted** class.
+      - **Oracle-QoS DBA:** Identical policy using the **true** class (theoretical upper bound for a 100% accurate classifier).
+   3. **Transmit & optical errors:** Granted bytes leave ONU queues; packets corrupted by optical BER are counted as lost.
+   4. **Arrivals & overflow:** New cycle arrivals enter each ONU's `{cfg.onu_buffer_kb} KB` FIFO buffer; bytes exceeding buffer capacity are dropped.
+
+5. **Metrics & SLA evaluation:**
+   - Per-byte queueing + propagation delay is computed from cumulative arrival and departure curves of each flow.
+   - SLA targets: p95 delay ≤ {", ".join(f"{c} {v:g} ms" for c, v in cfg.sla_p95_ms.items())} and total loss ≤ {cfg.sla_max_loss:.0%}.
+
+### Reading the Results
+* Below saturation, any work-conserving DBA (IPACT, ML-QoS, Oracle) meets almost every SLA; Static TDMA fails because bursty ONUs cannot borrow idle slots.
+* Near and above full load, class-aware schemes protect latency-critical gaming and video traffic. The gap between **ML-QoS** and **Oracle-QoS** is the cost of online classification errors.
+
+### Assumptions and Limits
+Fluid, cycle-level model (not packet-by-packet); one OLT, one splitter; upstream only; no FEC; no TCP feedback. The traffic is synthetic, as is the dataset. This is a teaching and demo model, not a validated GPON implementation.
 """)
+
+# ----------------------------------------------------------------------------
+# Tab 7: Study figures (all offline notebook & dataset figures)
+# ----------------------------------------------------------------------------
+with tabs[6]:
+    RUN_DIR = Path(__file__).resolve().parents[1] / "run"
+    FIG_DIR = RUN_DIR / "figures"
+    RES_DIR = RUN_DIR / "results"
+
+    st.subheader("Offline ML Study & Dataset Figures")
+    st.caption("Pre-generated figures and evaluation tables from the paper's dataset & ML benchmark (`run/figures/` and `run/results/`).")
+
+    def show_fig_grid(items):
+        for i in range(0, len(items), 2):
+            cols = st.columns(2)
+            for col, (fname, title, cap) in zip(cols, items[i:i + 2]):
+                p = FIG_DIR / fname
+                with col:
+                    if p.exists():
+                        st.markdown(f"**{title}**")
+                        st.image(str(p), caption=cap, width="stretch")
+                    else:
+                        st.info(f"Missing figure: `{fname}`")
+
+    with st.expander("1. Dataset & Feature Space", expanded=True):
+        show_fig_grid([
+            ("traffic_class_distribution.png", "Traffic class distribution", "Class counts across the 50,000 synthetic PON flows."),
+            ("feature_distributions_by_class.png", "Feature distributions by class", "Distribution of packet size, packet rate, and traffic rate per class."),
+            ("scatter_packet_size_vs_rate.png", "Packet size vs. traffic rate", "Class overlap in packet size vs. bit rate space."),
+            ("scatter_packets_vs_rate.png", "Packets/sec vs. traffic rate", "Class separation in packet rate vs. bit rate space."),
+            ("pairplot_features.png", "Feature pairplot", "Pairwise feature relationships across all four traffic classes."),
+        ])
+
+    with st.expander("2. Model Performance, Cross-Validation & Overfitting", expanded=True):
+        show_fig_grid([
+            ("confusion_matrices.png", "Offline confusion matrices", "Hold-out test confusion matrices for KNN, Random Forest, and SVM."),
+            ("cv_f1_boxplot.png", "Cross-validation F1-score", "K-fold cross-validation F1 comparison across models."),
+            ("train_test_f1_comparison.png", "Train vs. test F1-score", "Comparison of training and test F1 scores."),
+            ("overfitting_gap.png", "Overfitting gap", "Train-test generalization gap for KNN, Random Forest, and SVM."),
+        ])
+
+    with st.expander("3. Learning Curves", expanded=False):
+        show_fig_grid([
+            ("learning_curve_Random_Forest.png", "Learning curve — Random Forest", "Training vs. validation score as sample size increases."),
+            ("learning_curve_KNN.png", "Learning curve — KNN", "Training vs. validation score for K-Nearest Neighbors."),
+            ("learning_curve_SVM.png", "Learning curve — SVM", "Training vs. validation score for Support Vector Machine."),
+        ])
+
+    with st.expander("4. Computational Cost & Model Size", expanded=False):
+        show_fig_grid([
+            ("training_time_models.png", "Training time comparison", "Model fit time across KNN, Random Forest, and SVM."),
+            ("inference_time_models.png", "Inference latency comparison", "Per-sample prediction time (Random Forest is fastest for real-time OLT use)."),
+            ("model_size_models.png", "Model size comparison", "Serialized model footprint in KB."),
+        ])
+
+    with st.expander("5. Benchmark Result Tables (CSV)", expanded=False):
+        for csv_path, label in [
+            (RES_DIR / "cv_summary.csv", "Cross-validation summary"),
+            (RES_DIR / "latency_and_size.csv", "Latency & model size"),
+            (RUN_DIR / "overfitting_analysis_results.csv", "Overfitting analysis"),
+            (RES_DIR / "table_class_profiles.csv", "Traffic class profiles"),
+        ]:
+            if csv_path.exists():
+                st.markdown(f"**{label}** (`{csv_path.name}`)")
+                st.dataframe(pd.read_csv(csv_path), width="stretch", hide_index=True)

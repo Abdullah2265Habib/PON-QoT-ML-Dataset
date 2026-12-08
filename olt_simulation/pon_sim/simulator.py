@@ -14,13 +14,15 @@ arrival and departure curves of each flow (FIFO inside a flow).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import time
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import f1_score, precision_recall_fscore_support
 
 from . import dba
-from .classifier import FEATURES, load_and_train
-from .config import CLASSES, SCHEMES, SimConfig
+from .classifier import FEATURES, load_and_train_all
+from .config import CLASSES, ML_MODELS, ML_SCHEME_MAP, SCHEMES, SimConfig
 from .optical import build_optical_plant, packet_error_rate
 from .traffic import build_flows, generate_arrivals, measure_features
 
@@ -32,8 +34,11 @@ class Scenario:
     flows: pd.DataFrame          # per-flow descriptors, true and predicted class
     arr_bytes: np.ndarray        # F x T arrivals (bytes)
     measured: pd.DataFrame       # features the OLT measured over the whole run
-    pred_history: np.ndarray     # n_checkpoints x F predicted class index
-    acc_history: pd.DataFrame    # online accuracy at each re-classification
+    pred_history: np.ndarray     # n_checkpoints x F predicted class index (Random Forest)
+    acc_history: pd.DataFrame    # online accuracy at each re-classification (Random Forest)
+    pred_histories: dict[str, np.ndarray] = field(default_factory=dict)
+    acc_histories: dict[str, pd.DataFrame] = field(default_factory=dict)
+    online_infer_ms_per_sample: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -50,46 +55,71 @@ class SchemeResult:
 
 def build_scenario(cfg: SimConfig) -> Scenario:
     rng = np.random.default_rng(cfg.seed)
-    model, test_df = load_and_train()
+    models, test_df, _ = load_and_train_all()
     plant = build_optical_plant(cfg, rng)
     flows = build_flows(cfg, test_df, rng)
     arr_bytes, arr_pkts = generate_arrivals(cfg, flows, rng)
 
     # Online classification: first at warm-up, then re-classified every warm-up
-    # period using everything observed so far.
+    # period using everything observed so far, evaluated across all notebook models.
     idx = {c: i for i, c in enumerate(CLASSES)}
+    y_true = flows["traffic_type"].to_numpy()
     W = cfg.warmup_cycles
     checkpoints = list(range(W, cfg.n_cycles + 1, W)) or [cfg.n_cycles]
-    preds, acc_rows = [], []
+
+    preds_by_model = {m: [] for m in ML_MODELS}
+    acc_rows_by_model = {m: [] for m in ML_MODELS}
+    infer_time_s = {m: 0.0 for m in ML_MODELS}
+
     for k in checkpoints:
         meas = measure_features(cfg, flows, arr_bytes, arr_pkts, rng, window_cycles=k)
-        p = model.predict(meas[FEATURES])
-        preds.append(np.array([idx[x] for x in p]))
-        acc_rows.append({"time_ms": k * cfg.cycle_ms,
-                         "accuracy": float((p == flows["traffic_type"].to_numpy()).mean())})
-    measured = meas
-    pred_history = np.vstack(preds)
+        X_meas = meas[FEATURES]
+        for m in ML_MODELS:
+            t0 = time.perf_counter()
+            p = models[m].predict(X_meas)
+            infer_time_s[m] += time.perf_counter() - t0
+            preds_by_model[m].append(np.array([idx[x] for x in p]))
+            acc_rows_by_model[m].append({
+                "time_ms": k * cfg.cycle_ms,
+                "accuracy": float((p == y_true).mean()),
+                "weighted_f1": float(f1_score(y_true, p, average="weighted", zero_division=0)),
+            })
 
+    measured = meas
+    pred_histories = {m: np.vstack(preds_by_model[m]) for m in ML_MODELS}
+    acc_histories = {m: pd.DataFrame(acc_rows_by_model[m]) for m in ML_MODELS}
+    total_samples = len(checkpoints) * len(flows)
+    online_infer_ms = {m: (infer_time_s[m] / max(total_samples, 1)) * 1000.0 for m in ML_MODELS}
+
+    pred_history = pred_histories["Random Forest"]
     flows["pred_type"] = np.array(CLASSES)[pred_history[-1]]
     flows["pred_cls"] = pred_history[-1]
     flows["first_pred_type"] = np.array(CLASSES)[pred_history[0]]
+    for m in ML_MODELS:
+        flows[f"pred_type_{m}"] = np.array(CLASSES)[pred_histories[m][-1]]
+
     flows["fiber_km"] = plant["fiber_km"].to_numpy()[flows["onu"]]
     flows["onu_status"] = plant["status"].to_numpy()[flows["onu"]]
     flows["per"] = packet_error_rate(plant["ber"].to_numpy()[flows["onu"]],
                                      flows["packet_size_bytes"].to_numpy())
-    return Scenario(cfg, plant, flows, arr_bytes, measured, pred_history,
-                    pd.DataFrame(acc_rows))
+    return Scenario(
+        cfg, plant, flows, arr_bytes, measured, pred_history, acc_histories["Random Forest"],
+        pred_histories=pred_histories, acc_histories=acc_histories,
+        online_infer_ms_per_sample=online_infer_ms,
+    )
 
 
 def _class_vector(scn: Scenario, scheme: str, t: int) -> np.ndarray:
     if scheme == "Oracle-QoS DBA":
         return scn.flows["cls"].to_numpy()
     # ML-QoS: unclassified flows ride the best-effort (web) T-CONT until warm-up ends,
-    # then use the latest prediction.
+    # then use the latest prediction from the corresponding ML model.
     k = t // scn.cfg.warmup_cycles - 1
     if k < 0:
         return np.full(len(scn.flows), CLASSES.index("web"))
-    return scn.pred_history[min(k, len(scn.pred_history) - 1)]
+    model_name = ML_SCHEME_MAP.get(scheme, "Random Forest")
+    ph = scn.pred_histories.get(model_name, scn.pred_history)
+    return ph[min(k, len(ph) - 1)]
 
 
 def run_scheme(scn: Scenario, scheme: str) -> SchemeResult:
@@ -182,9 +212,11 @@ def _collect(scn, scheme, cumA, cumD, dropped, served_by_class, backlog_onu_clas
         lost = dropped[f] + sent * per[f]
         loss = lost / offered[f] if offered[f] > 0 else 0.0
         target = cfg.sla_p95_ms[fl["traffic_type"].iat[f]]
+        model_name = ML_SCHEME_MAP.get(scheme)
+        pred_col = f"pred_type_{model_name}" if model_name and f"pred_type_{model_name}" in fl.columns else "pred_type"
         rows.append({
             "flow": f, "onu": int(fl["onu"].iat[f]), "class": fl["traffic_type"].iat[f],
-            "pred": fl["pred_type"].iat[f], "rate_mbps": fl["traffic_rate_mbps"].iat[f],
+            "pred": fl[pred_col].iat[f], "rate_mbps": fl["traffic_rate_mbps"].iat[f],
             "mean_delay_ms": mean_d, "p95_delay_ms": p95, "jitter_ms": jitter,
             "offered_mb": offered[f] / 1e6, "delivered_mb": delivered / 1e6,
             "loss": loss, "backlog_end_kb": (cumA[f, -1] - sent) / 1024,
@@ -234,14 +266,56 @@ def _collect(scn, scheme, cumA, cumD, dropped, served_by_class, backlog_onu_clas
                         served_by_class, backlog_onu_class, grant_onu)
 
 
-def classifier_report(scn: Scenario) -> tuple[float, pd.DataFrame]:
+def classifier_report(scn: Scenario, model_name: str = "Random Forest") -> tuple[float, pd.DataFrame]:
     """Online accuracy and confusion matrix (rows = true, cols = predicted)."""
     fl = scn.flows
-    acc = float((fl["traffic_type"] == fl["pred_type"]).mean())
+    col = f"pred_type_{model_name}" if f"pred_type_{model_name}" in fl.columns else "pred_type"
+    acc = float((fl["traffic_type"] == fl[col]).mean())
     cm = pd.crosstab(pd.Categorical(fl["traffic_type"], CLASSES),
-                     pd.Categorical(fl["pred_type"], CLASSES),
+                     pd.Categorical(fl[col], CLASSES),
                      rownames=["true"], colnames=["predicted"], dropna=False)
     return acc, cm
+
+
+def all_classifier_reports(scn: Scenario):
+    """Return (summary_df, cms_dict, per_class_df) across Random Forest, KNN, and SVM."""
+    _, _, offline_df = load_and_train_all()
+    offline_map = offline_df.set_index("model")
+    y_true = scn.flows["traffic_type"].to_numpy()
+
+    cms = {}
+    sum_rows = []
+    cls_rows = []
+    for m in ML_MODELS:
+        acc, cm = classifier_report(scn, m)
+        cms[m] = cm
+        y_pred = scn.flows[f"pred_type_{m}"].to_numpy()
+        wf1 = float(f1_score(y_true, y_pred, average="weighted", zero_division=0))
+        off = offline_map.loc[m]
+        sum_rows.append({
+            "Model": m,
+            "Online Accuracy": acc,
+            "Online Weighted F1": wf1,
+            "Offline Test Accuracy": float(off["offline_accuracy"]),
+            "Offline Weighted F1": float(off["offline_weighted_f1"]),
+            "Live Inference (ms/sample)": scn.online_infer_ms_per_sample.get(m, np.nan),
+            "Model Size (KB)": float(off["model_size_kb"]),
+        })
+
+        prec, rec, f1c, sup = precision_recall_fscore_support(
+            y_true, y_pred, labels=CLASSES, zero_division=0
+        )
+        for i, c in enumerate(CLASSES):
+            cls_rows.append({
+                "Model": m,
+                "Class": c,
+                "Precision": float(prec[i]),
+                "Recall": float(rec[i]),
+                "F1-Score": float(f1c[i]),
+                "Support": int(sup[i]),
+            })
+
+    return pd.DataFrame(sum_rows), cms, pd.DataFrame(cls_rows)
 
 
 def run_all(cfg: SimConfig, schemes=SCHEMES):

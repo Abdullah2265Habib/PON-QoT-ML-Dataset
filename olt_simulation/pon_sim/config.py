@@ -7,7 +7,20 @@ from dataclasses import dataclass, field, asdict
 CLASSES = ["gaming", "video", "web", "iot"]
 CLASS_COLORS = {"gaming": "#E4572E", "video": "#4C78A8", "web": "#54A24B", "iot": "#B279A2"}
 
-SCHEMES = ["Static TDMA", "IPACT (class-blind)", "ML-QoS DBA", "Oracle-QoS DBA"]
+SCHEMES = [
+    "Static TDMA",
+    "IPACT (class-blind)",
+    "ML-QoS (Random Forest)",
+    "ML-QoS (KNN)",
+    "ML-QoS (SVM)",
+    "Oracle-QoS DBA",
+]
+ML_MODELS = ["Random Forest", "KNN", "SVM"]
+ML_SCHEME_MAP = {
+    "ML-QoS (Random Forest)": "Random Forest",
+    "ML-QoS (KNN)": "KNN",
+    "ML-QoS (SVM)": "SVM",
+}
 
 
 @dataclass
