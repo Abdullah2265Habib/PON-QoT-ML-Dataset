@@ -48,6 +48,20 @@ python run_simulation.py --faulty 3 --sweep # inject 3 fibre faults and run a lo
 streamlit run app.py
 ```
 
+### Web dashboard (`dashboard/`)
+
+A React front end for the same results: the fibre plant with ONUs placed at their real fibre length and animated upstream grants, scheme comparison, classifier, load sweep and method notes. A browser cannot run the Python simulator, so the dashboard reads precomputed runs: offered load 0.8 / 0.9 / 1.0 / 1.1 × with and without 3 fibre faults, plus a load sweep for each fault setting.
+
+```bash
+python export_web_data.py            # rebuild dashboard/public/data/ (a few minutes, runs in parallel)
+python export_ml_data.py             # learning curves + hold-out confusion matrices (KNN, RF, SVM)
+python export_cluster_data.py        # class clusters in feature space + copies of run/figures cluster plots
+cd dashboard
+pnpm install
+pnpm dev                             # local development server
+pnpm bundle                          # single-file artifact.html; the data/ JSON files must sit next to it
+```
+
 ## Files
 
 | File | Purpose |
@@ -59,7 +73,10 @@ streamlit run app.py
 | `pon_sim/dba.py` | The four DBA algorithms |
 | `pon_sim/simulator.py` | Cycle loop, delay/loss/SLA metrics |
 | `run_simulation.py` | CLI runner and matplotlib figures |
-| `app.py` | Streamlit dashboard with animation |
+| `app.py` | Streamlit dashboard with animation (runs the simulator live) |
+| `export_web_data.py` | Runs the scenario grid and load sweep (fault presets: none, 3 ONUs, all optical states), writes JSON for the web dashboard |
+| `export_ml_data.py` | Recomputes the notebook's learning curves and hold-out confusion matrices for the dashboard |
+| `dashboard/` | React + Tailwind web dashboard (built with the web-artifacts-builder stack) |
 
 ## Limits
 

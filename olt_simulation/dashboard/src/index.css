@@ -1,0 +1,223 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+  Layout: a fixed ink rail (the fibre jacket) holds navigation; the work area runs a
+  scenario bar, a status strip, then one view at a time. The signature move is the
+  fibre plant: ONUs placed at their real fibre distance, with upstream light pulses.
+
+  Palette: navy-ink shell, rose "fault-locator" accent for selection and the ML scheme,
+  categorical slots for service classes, a separate set for DBA schemes,
+  status colours reserved for optical state.
+*/
+@layer base {
+  :root {
+    /* shadcn roles, HSL triplets */
+    --background: 216 33% 97%;        /* #F5F7FA */
+    --foreground: 216 50% 12%;        /* #0F1B2E */
+    --card: 0 0% 100%;
+    --card-foreground: 216 50% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 216 50% 12%;
+    --primary: 337 68% 45%;           /* #C2255C rose */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 216 30% 93%;
+    --secondary-foreground: 216 50% 12%;
+    --muted: 216 30% 94%;
+    --muted-foreground: 217 21% 37%;  /* #4B5A73 */
+    --accent: 216 30% 93%;
+    --accent-foreground: 216 50% 12%;
+    --destructive: 0 70% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 216 25% 88%;
+    --input: 216 25% 82%;
+    --ring: 337 68% 45%;
+    --radius: 0.375rem;
+
+    /* shell rail: dark ink in both themes */
+    --rail: #0B1424;
+    --rail-fg: #E3E9F2;
+    --rail-muted: #8E9BB2;
+    --rail-active: #1B2940;
+
+    /* chart chrome */
+    --grid: #E3E8EF;
+    --axis: #B9C2CF;
+    --ink-2: #4B5A73;
+
+    /* service classes (dataviz slots 1-4, validated) */
+    --c-gaming: #257DE0;
+    --c-video: #F47230;
+    --c-web: #00B894;
+    --c-iot: #F2A600;
+
+    /* DBA schemes (grey baseline + validated hues, plus dash/marker encoding) */
+    --s-static: #9AA3B2;
+    --s-ipact: #6A4CE2;
+    --s-ml: #D6336C;
+    --s-oracle: #008A17;
+
+    /* optical status (reserved; always paired with label) */
+    --st-ok: #0A8F1F;
+    --st-low: #D99A00;
+    --st-degraded: #E0702F;
+    --st-los: #D42F30;
+
+    /* sequential (confusion matrix) */
+    --seq-lo: #EEF4FC;
+    --seq-hi: #0F4A96;
+
+    --fibre: #C7D0DD;
+    --pulse: #D6336C;
+    color-scheme: light;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --background: 220 52% 8%;       /* #0A1120 */
+      --foreground: 216 40% 93%;
+      --card: 219 43% 12%;            /* #111A2B */
+      --card-foreground: 216 40% 93%;
+      --popover: 219 43% 12%;
+      --popover-foreground: 216 40% 93%;
+      --primary: 338 100% 71%;        /* #FF6A9E */
+      --primary-foreground: 220 52% 8%;
+      --secondary: 218 37% 18%;
+      --secondary-foreground: 216 40% 93%;
+      --muted: 218 37% 16%;
+      --muted-foreground: 217 20% 65%;
+      --accent: 218 37% 18%;
+      --accent-foreground: 216 40% 93%;
+      --destructive: 0 72% 60%;
+      --destructive-foreground: 0 0% 100%;
+      --border: 218 37% 20%;
+      --input: 218 30% 28%;
+      --ring: 338 100% 71%;
+      --rail: #060C17;
+      --rail-active: #17233A;
+      --grid: #1E2A40;
+      --axis: #3A4A66;
+      --ink-2: #93A1B8;
+      --c-gaming: #338CED;
+      --c-video: #E76624;
+      --c-web: #00A888;
+      --c-iot: #D28E05;
+      --s-static: #5B6474;
+      --s-ipact: #9887EF;
+      --s-ml: #FF6A9E;
+      --s-oracle: #0AAC23;
+      --st-ok: #22B33A;
+      --st-low: #E8B020;
+      --st-degraded: #F08A50;
+      --st-los: #F05555;
+      --seq-lo: #14213A;
+      --seq-hi: #6AABF1;
+      --fibre: #2A3A57;
+      --pulse: #FF6A9E;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --background: 220 52% 8%;
+    --foreground: 216 40% 93%;
+    --card: 219 43% 12%;
+    --card-foreground: 216 40% 93%;
+    --popover: 219 43% 12%;
+    --popover-foreground: 216 40% 93%;
+    --primary: 338 100% 71%;
+    --primary-foreground: 220 52% 8%;
+    --secondary: 218 37% 18%;
+    --secondary-foreground: 216 40% 93%;
+    --muted: 218 37% 16%;
+    --muted-foreground: 217 20% 65%;
+    --accent: 218 37% 18%;
+    --accent-foreground: 216 40% 93%;
+    --destructive: 0 72% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 218 37% 20%;
+    --input: 218 30% 28%;
+    --ring: 338 100% 71%;
+    --rail: #060C17;
+    --rail-active: #17233A;
+    --grid: #1E2A40;
+    --axis: #3A4A66;
+    --ink-2: #93A1B8;
+    --c-gaming: #338CED;
+    --c-video: #E76624;
+    --c-web: #00A888;
+    --c-iot: #D28E05;
+    --s-static: #5B6474;
+    --s-ipact: #9887EF;
+    --s-ml: #FF6A9E;
+    --s-oracle: #0AAC23;
+    --st-ok: #22B33A;
+    --st-low: #E8B020;
+    --st-degraded: #F08A50;
+    --st-los: #F05555;
+    --seq-lo: #14213A;
+    --seq-hi: #6AABF1;
+    --fibre: #2A3A57;
+    --pulse: #FF6A9E;
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+  ::selection {
+    background: hsl(var(--primary) / 0.22);
+  }
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  * {
+    scrollbar-color: hsl(var(--input)) transparent;
+    scrollbar-width: thin;
+  }
+  a {
+    text-underline-offset: 3px;
+  }
+}
+
+@layer components {
+  .num {
+    font-family: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+  .cond {
+    font-family: "IBM Plex Sans Condensed", "IBM Plex Sans", "Segoe UI", sans-serif;
+  }
+  .panel {
+    @apply rounded-md border bg-card;
+  }
+  .label {
+    @apply text-[12px] font-medium text-muted-foreground;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
