@@ -1,0 +1,4 @@
+Model,Training time (s),Single-sample median (ms),Single-sample p95 (ms),Single-sample p99 (ms),Batch per-sample median (ms),Batch per-sample IQR (ms),Model size (KB)
+KNN,0.1583,4.3123,5.8514,7.7267,0.009,0.0008,1528.8438
+Random Forest,7.8548,18.4473,22.3228,25.1593,0.035,0.0011,97789.877
+SVM,9.2938,1.452,1.8892,2.2328,2.2229,0.1307,680.4307

@@ -1,0 +1,12 @@
+{
+  "OS": "Windows-11-10.0.26300-SP0",
+  "CPU": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+  "Logical cores": 20,
+  "RAM (GB)": 16.8,
+  "GPU used": "No (CPU only)",
+  "Python": "3.14.7",
+  "numpy": "2.5.5",
+  "pandas": "2.3.3",
+  "scipy": "1.18.1",
+  "scikit-learn": "1.9.1"
+}
