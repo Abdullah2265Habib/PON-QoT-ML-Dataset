@@ -14,7 +14,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+/lib/
+!olt_simulation/dashboard/src/lib/
 lib64/
 parts/
 sdist/

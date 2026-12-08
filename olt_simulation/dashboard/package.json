@@ -80,5 +80,11 @@
   },
   "@parcel/resolver-default": {
     "packageExports": true
+  },
+  "allowScripts": {
+    "@swc/core@1.16.30": true,
+    "@parcel/watcher@2.6.0": true,
+    "lmdb@2.8.5": true,
+    "msgpackr-extract@3.0.7": true
   }
 }
